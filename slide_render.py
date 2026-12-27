@@ -23,7 +23,7 @@ import json
 import sys
 from pathlib import Path
 
-# ── 设计语言 spec（全屏叙事暗色版 v1）────────────────────────────────
+# ── 设计语言 spec（全屏叙事暗色版 v1）──────────────────────────────
 SPEC = {
     "canvas": {"width": 960, "height": 540},
     "palette": {
@@ -49,6 +49,35 @@ SPEC = {
 }
 
 FOOTER_LIMIT_Y = 476  # 页脚线：所有元素 bottom 不得超过
+
+# KPI 右缘锚点：kpi_num/kpi_label 原始框 680..880，加宽时向左扩展、右缘钉在 880
+KPI_RIGHT_EDGE = 880
+
+
+def _est_text_width(text: str, font: float, bold: bool = False,
+                    letter_spacing: float = 0) -> float:
+    """镜像 ppt skill xml_lint.estimate_character_width 的估宽口径（关键系数对齐）：
+    space 0.33em / 全角与 CJK 1.0em / '%' 0.85em / 宽符号 0.5~0.58em /
+    digit 0.58em / 大写 0.57em / 小写 0.51em / 其他标点 0.50em；bold ×1.05。
+    仅用于 KPI/kicker 自适应定宽，确保与 lint 判定一致。"""
+    import unicodedata
+    em = 0.0
+    for ch in text:
+        if ch.isspace():
+            em += 0.33
+        elif unicodedata.east_asian_width(ch) in {"F", "W", "A"}:  # 草稿全为中文语境，A 按全角计
+            em += 1.0
+        elif ch == "%":
+            em += 0.85
+        elif ch.isdigit():
+            em += 0.58
+        elif ch.isupper():
+            em += 0.57
+        elif ch.islower():
+            em += 0.51
+        else:
+            em += 0.50
+    return em * font * (1.05 if bold else 1.0) + max(len(text) - 1, 0) * letter_spacing
 
 
 def esc(text: str) -> str:
@@ -103,12 +132,13 @@ def render_slide(page: dict) -> str:
                 f"<fill><fillColor color=\"{color}\"/></fill></shape>"
             )
 
-    # 3. 页面标签
+    # 3. 页面标签（宽度自适应，最右不超过进度点 x=800）
     if page.get("kicker"):
         c = C["kicker"]
+        kw = min(720, max(c["w"], int(_est_text_width(page["kicker"], F["caption"], letter_spacing=2)) + 8))
         parts.append(
             f'<shape type="text" topLeftX="{c["x"]}" topLeftY="{c["y"]}" '
-            f'width="{c["w"]}" height="{c["h"]}">'
+            f'width="{kw}" height="{c["h"]}">'
             f'<content textType="caption" fontSize="{F["caption"]}" color="{P["accent"]}" '
             f'letterSpacing="2" wrap="false"><p>{esc(page["kicker"])}</p></content></shape>'
         )
@@ -134,18 +164,23 @@ def render_slide(page: dict) -> str:
             f'lineSpacing="multiple:2">{ps}</content></shape>'
         )
 
-    # 6. KPI：大数字 + 小标签（同轴右块，等宽对齐）
+    # 6. KPI：大数字 + 小标签（同轴右块，等宽右对齐；宽度随文本自适应，
+    #    短文本保持 200px 原框不动，长文本向左扩展、右缘钉在 880）
     kpi = page.get("kpi")
     if kpi:
+        est_v = _est_text_width(kpi["value"], F["hero"], bold=True)
+        est_l = _est_text_width(kpi["label"], F["caption"])
+        kw = max(C["kpi_num"]["w"], int(max(est_v, est_l)) + 8)
+        kx = min(C["kpi_num"]["x"], KPI_RIGHT_EDGE - kw)
         parts.append(_shape_text(
-            kpi["value"], x=C["kpi_num"]["x"], y=C["kpi_num"]["y"],
-            w=C["kpi_num"]["w"], h=C["kpi_num"]["h"],
+            kpi["value"], x=kx, y=C["kpi_num"]["y"],
+            w=kw, h=C["kpi_num"]["h"],
             text_type="headline", font=F["hero"], color=P["accent"],
             bold=True, wrap=False,
         ))
         parts.append(_shape_text(
-            kpi["label"], x=C["kpi_label"]["x"], y=C["kpi_label"]["y"],
-            w=C["kpi_label"]["w"], h=C["kpi_label"]["h"],
+            kpi["label"], x=kx, y=C["kpi_label"]["y"],
+            w=kw, h=C["kpi_label"]["h"],
             text_type="caption", font=F["caption"], color=P["text_secondary"],
             wrap=False,
         ))
